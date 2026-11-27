@@ -5,3 +5,6 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP"]
 ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["astrbot_plugin_resource_awareness", "resource_state"]

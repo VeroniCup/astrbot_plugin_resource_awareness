@@ -21,6 +21,7 @@ if HAS_ASTRBOT:
     from astrbot.api.provider import ProviderRequest
     from astrbot.core.agent.message import Message, dump_messages_with_checkpoints
     from astrbot.core.star.star_handler import star_handlers_registry
+
     from astrbot_plugin_resource_awareness.main import ResourceAwareness
 
 
