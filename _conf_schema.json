@@ -1,0 +1,86 @@
+{
+  "enabled": {
+    "type": "bool",
+    "description": "启用插件（更改配置后重载）",
+    "default": true
+  },
+  "api_key": {
+    "type": "string",
+    "description": "DeepSeek 官方 API Key",
+    "hint": "只发送至 api.deepseek.com，不支持中转余额接口；配置文件仍为明文。",
+    "secret": true,
+    "default": ""
+  },
+  "currency": {
+    "type": "string",
+    "description": "读取的币种",
+    "options": [
+      "CNY",
+      "USD"
+    ],
+    "default": "CNY"
+  },
+  "poll_seconds": {
+    "type": "int",
+    "description": "定时查询间隔（秒，最少60）",
+    "default": 900
+  },
+  "max_age_seconds": {
+    "type": "int",
+    "description": "成功观测有效期（秒，最少60）",
+    "default": 1800
+  },
+  "thresholds": {
+    "type": "list",
+    "description": "余额阈值（与所选币种一致，最多8个）",
+    "hint": "使用十进制字符串，例如 10 和 30；空列表关闭阈值。首次观测建立基线，不写事件。",
+    "default": [
+      "10",
+      "30"
+    ]
+  },
+  "hysteresis": {
+    "type": "string",
+    "description": "恢复回差",
+    "hint": "余额达到阈值加回差后才恢复，必须大于0。",
+    "default": "2"
+  },
+  "significant_increase": {
+    "type": "string",
+    "description": "生成历史事件的最小相邻采样余额增量",
+    "hint": "只表示观测余额增加，不代表用户充值；必须大于0。",
+    "default": "10"
+  },
+  "allowed_sessions": {
+    "type": "list",
+    "description": "允许向 AI 提供资源信息的完整 UMO 白名单",
+    "hint": "使用 /sid 获取完整会话标识；空列表不向任何会话注入。最多100个。",
+    "default": []
+  },
+  "detail": {
+    "type": "string",
+    "description": "信息粒度（AI上下文、管理员命令及记忆共用）",
+    "options": [
+      "summary",
+      "exact"
+    ],
+    "default": "summary"
+  },
+  "memory_enabled": {
+    "type": "bool",
+    "description": "将有意义的历史事件写入 Mnemosyne",
+    "hint": "仅支持 2.6.x，仍需启用其记忆工具与配置 Embedding。默认关闭。",
+    "default": false
+  },
+  "memory_sessions": {
+    "type": "list",
+    "description": "允许写入历史记忆的完整 UMO",
+    "hint": "必须同时存在于注入白名单。成功发送消息后异步写入最近24小时事件。",
+    "default": []
+  },
+  "memory_interval_seconds": {
+    "type": "int",
+    "description": "每个会话的记忆写入/重试最小间隔（秒，最少60）",
+    "default": 3600
+  }
+}

@@ -1,0 +1,3 @@
+# Already supplied by AstrBot 4.29.4; declared for standalone development as well.
+aiohttp>=3.11.18,<4
+packaging>=24.2

@@ -1,0 +1,1 @@
+"""AstrBot Resource Awareness plugin."""

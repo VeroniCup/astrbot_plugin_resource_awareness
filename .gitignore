@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.venv/
+dist/
+data/
+.DS_Store
+*_config.json
+state.json
+state.tmp
