@@ -164,6 +164,8 @@ class AstrBotTests(unittest.IsolatedAsyncioTestCase):
         )
         output = [v async for v in self.plugin.status(event, "all")]
         self.assertIn("unsupported_provider", output[0])
+        self.assertIn("Selected IDs", output[0])
+        self.assertIn("unsupported", output[0])
         unsupported.get_current_key.assert_not_called()
         self.plugin.accounts.config["additional_accounts"] = ["p1"]
         self.assertEqual(len(await self.plugin._selection(event, "p0")), 1)

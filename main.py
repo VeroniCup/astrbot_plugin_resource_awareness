@@ -154,7 +154,7 @@ class ResourceAwareness(Star):
             return
         selected = await self._selection(event, target)
         yield event.plain_result(
-            self.accounts.render(selected) + f"\nMemory bridge: {self.memory_status}."
+            self.accounts.render(selected, admin=True) + f"\nMemory bridge: {self.memory_status}."
         )
 
     @filter.permission_type(filter.PermissionType.ADMIN)
@@ -168,7 +168,7 @@ class ResourceAwareness(Star):
         for identity in selected:
             if identity in self.accounts.items:
                 await self.accounts.refresh(identity, manual=True)
-        yield event.plain_result(self.accounts.render(selected))
+        yield event.plain_result(self.accounts.render(selected, admin=True))
 
     async def terminate(self):
         self.closing = True

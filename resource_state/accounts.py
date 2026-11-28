@@ -254,9 +254,12 @@ class Accounts:
                 {field: account[field] for field in ("attempt", "due", "failures")}
             )
 
-    def render(self, identities, limit=None):
+    def render(self, identities, limit=None, admin=False):
         lines = []
         for identity in identities[:32]:
+            if admin:
+                aliases = [name for name, key in self.aliases.items() if key == identity]
+                lines.append(f"Selected IDs: {aliases or [identity]!r}")
             account = self.items.get(identity)
             if not account:
                 lines.append("Resource source: " + self.errors.get(identity, "not_monitored"))
