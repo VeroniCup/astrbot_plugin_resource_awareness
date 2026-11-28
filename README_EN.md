@@ -1,73 +1,77 @@
 # AstrBot Resource Awareness
 
-[中文](README.md)
+[中文](README.md) · [MIT](LICENSE)
 
-Give an AI factual API resource observations and let its existing persona interpret them. **0.1.0 is a preview**, supporting one explicitly configured DeepSeek official account and optional historical event writes to Mnemosyne.
+**v0.2.0 preview** provides independent multi-provider resource observations for AstrBot. Facts do not prescribe persona, emotions or dialogue. No Balance Get installation is required.
 
-## Behavior
+## Providers
 
-- Scheduled balance queries, cached observations and administrator refresh, sharing a minimum 60-second request interval.
-- Currency-specific balances and differences between samples, threshold crossings with hysteresis, availability changes and significant increases.
-- Temporary user content for current observations; no changes to the stable system prompt and no persistence of that temporary block in native AstrBot history.
-- Optional dated historical memories of meaningful events, without routine snapshot writes or an extra summarization LLM call. Embedding may cost money.
-- Failed queries retain the previous observation and a safe error category. Expired balances and availability are withheld from the AI.
-- Explicit session allowlists and summary/exact visibility. No prescribed emotions, dialogue or simulated character needs.
-
-Token accounting, pricing, proactive messages and other environmental sources are outside this release.
-
-## Installation and setup
-
-Requires Python 3.12+ and AstrBot `>=4.29.4,<5`. Isolated tests use the actual macOS Desktop 4.29.4 Python, request objects, history serializer and handler decorators. Live QQ conversations and authenticated DeepSeek calls remain to be validated; newer host versions are not yet verified.
-
-Install the generated `astrbot_plugin_resource_awareness-0.1.0.zip` through AstrBot's plugin manager, or copy this directory into `data/plugins/astrbot_plugin_resource_awareness/` and reload. For repository installation, use `https://github.com/VeroniCup/astrbot_plugin_resource_awareness`. `aiohttp` and `packaging` are already supplied by the target host and declared in `requirements.txt`.
-
-1. Enter a DeepSeek **official** API key in plugin settings. Requests go only to `https://api.deepseek.com/user/balance`, with redirects disabled. The plugin never scans other providers' keys or contacts a reseller endpoint.
-2. Obtain the full session UMO with AstrBot's `/sid` command and add it to `allowed_sessions`. An empty list exposes nothing to AI conversations.
-3. Select `CNY` or `USD`; configure thresholds and refresh frequency.
-4. Save and reload the plugin. Administrators can run `/resource_refresh`, then send a normal message.
-
-## Configuration
-
-| Field | Default | Meaning |
+| Provider | Resources | Boundaries |
 | --- | --- | --- |
-| `enabled` | `true` | Disable to stop collection and injection after reload |
-| `api_key` | empty | One explicitly configured official DeepSeek key; empty means no network queries |
-| `currency` | `CNY` | `CNY` or `USD`; a missing currency is an error, never a zero balance |
-| `poll_seconds` | `900` | Query interval in seconds, minimum 60; failures back off exponentially |
-| `max_age_seconds` | `1800` | Observation validity, minimum 60; normally at least the query interval |
-| `thresholds` | `["10","30"]` | Up to eight nonnegative decimal thresholds; empty disables threshold events |
-| `hysteresis` | `"2"` | Positive margin; enter at balance ≤ threshold, recover at balance ≥ threshold + margin |
-| `significant_increase` | `"10"` | Positive minimum increase between consecutive samples for an event |
-| `allowed_sessions` | `[]` | Up to 100 full session UMOs allowed to see resource context |
-| `detail` | `summary` | Summary hides amounts and thresholds; exact shows fresh balance and historical threshold values |
-| `memory_enabled` | `false` | Enable optional Mnemosyne event writes |
-| `memory_sessions` | `[]` | Must also be in `allowed_sessions` |
-| `memory_interval_seconds` | `3600` | Minimum per-session write/retry interval, at least 60 seconds |
+| DeepSeek | Available balances, separate CNY/USD resources | Never summed across currencies |
+| Moonshot AI | Domestic api.moonshot.cn available balance in CNY | International endpoint not claimed |
+| ChatAnywhere | Official POST balance query, reported balanceTotal in CA units | No legacy spending-window estimates; availability unknown when not provided |
+| MiniMax CN / international | Pay-as-you-go balance and Token/M Plan quotas | See below |
+| SiliconCloud | Recognition with endpoint_retired status | Official /user/info endpoint retired in August 2026; no verified replacement, no fabricated zero balance |
 
-The first successful sample establishes a baseline without inventing a change. Changing credentials, currency or threshold semantics resets the baseline. An observed increase does not prove a recharge or identify its actor. Balance changes cannot establish per-message costs or be summed across currencies.
+## Setup
 
-## Mnemosyne integration
+Requires AstrBot `>=4.29.4,<5`, Python 3.12+, aiohttp and packaging already supplied by the target host. Install from `https://github.com/VeroniCup/astrbot_plugin_resource_awareness`, the prepared 0.2.0 ZIP, or the plugin directory.
 
-Supports the existing `remember_memory_tool` entry in **Mnemosyne 2.6.x stable releases**. Mnemosyne, its memory tool, Embedding provider and vector backend must be enabled. This is a deliberately isolated compatibility adapter, not a claimed public upstream API.
+Use `/sid` to obtain the full session UMO and add it to `allowed_sessions`. Empty means no AI injection. `auto_monitor_active` defaults to true: active providers are identified through the host, and credentials are reused only for strictly verified official HTTPS endpoints. New accounts initially report pending until the background collector samples them; request hooks do not issue account API calls.
 
-After a successful message send in an authorized session, a background task writes dated events: threshold entry/recovery, availability changes and significant increases. No synthetic chat events are created by the polling timer. Without subsequent conversation, events are not delivered. Retention is 24 hours / 128 events; each write coalesces the latest eight pending events and acknowledges the batch. Older excess events are intentionally discarded.
+Use `monitored_provider_ids` to monitor additional host providers. `accounts` supports explicit rows with `id`, optional `provider_id`, optional `base_url` and secret `api_key`, `kind` (auto/balance/quota), polling/threshold policy and `resource_rules`. Extra accounts enter normal AI context and memory only when their aliases are explicitly included in `additional_accounts`. Without an explicit key, overriding a host provider to a different hostname is rejected.
 
-Each memory says it is historical, never the current balance. Current context directs the model to fresh observations. Summary-mode memories omit numeric balances and thresholds. The bridge respects Mnemosyne's tool and platform gates. Missing, disabled, unsupported or failing Mnemosyne does not interrupt balance awareness; `/resource` reports bridge status.
+```json
+{
+  "accounts": [{
+    "id": "minimax-plan",
+    "base_url": "https://api.minimax.io",
+    "api_key": "",
+    "kind": "quota",
+    "resource_rules": [{
+      "resource": "quota:general:weekly",
+      "thresholds": ["10", "25"],
+      "hysteresis": "2",
+      "poll_seconds": 1800,
+      "max_age_seconds": 3600
+    }]
+  }],
+  "additional_accounts": ["minimax-plan"]
+}
+```
 
-Successful writes advance a persistent per-session cursor; failed attempts wait for the configured interval. There is no cross-plugin transaction: a crash between remote success and local acknowledgement can duplicate a memory. Event numbers help identify duplicates. Turning the bridge off does not delete existing Mnemosyne memories.
+Fill credentials through plugin settings, save and reload. Do not use the empty example key for real queries. `detail=summary` hides numeric amounts and thresholds; `exact` exposes fresh numeric observations. Both administrator output and memories follow the selected granularity. A group allowlist authorizes that whole conversation.
 
-## Commands and privacy
+Defaults: poll_seconds=900, max_age_seconds=1800, thresholds=["10","30"], hysteresis="2", significant_increase="10". Intervals have a 60-second minimum; thresholds are nonnegative decimal values in each resource's own unit. A resource rule matches an exact ID such as balance:CNY or quota:general:weekly and has full policy defaults in the configuration form. Duplicate endpoint/key pairs share queries and policy, with the first definition winning. Different currencies, account credentials and resource windows stay independent.
 
-- `/resource`: administrator-only cached status, without a network query.
-- `/resource_refresh`: administrator-only refresh, subject to the shared 60-second limit.
+## MiniMax semantics
 
-Both respect the configured visibility detail. Administrators may use commands outside the AI allowlist, so run exact-mode commands only in appropriate conversations. A group allowlist grants visibility to the whole conversation.
+The official CLI verifies both api.minimaxi.com (CN) and api.minimax.io (international): /account/query_balance for secret pay-as-you-go API keys and /v1/token_plan/remains for subscriptions. Auto mode uses its sk-api- key classification; administrators may explicitly select balance or quota. OAuth login/refresh is not implemented.
 
-The plugin data directory contains `state.json`: observations, timestamps, bounded events, thresholds, delivery cursors and a one-way credential fingerprint. No key or raw HTTP response is stored there. AstrBot still stores its configuration key in plaintext; the secret setting only masks the UI. State files also contain sensitive account data.
+The monetary schema supplies available_amount without a currency, so the unit is account_currency, never a guessed CNY/USD. Subscription resources are separated by model and interval/weekly window. Only explicit remaining percentages are used; ambiguous usage_count fields are not interpreted as remaining Tokens. Missing percentages mean unknown quantities. Unlimited, absent-plan and exhausted/conflicting states are explicit. Raw weekly percentages are not multiplied by boost factors or converted to Token counts.
 
-Native history filtering cannot prevent another plugin from summarizing information the model repeats. Use session scope and summary mode accordingly. Corrupt or unsupported state disables collection and preserves the file. Back up then move the state file and reload to rebuild a baseline; doing so also removes local deduplication cursors. HTTP and memory calls time out after 10 and 30 seconds respectively. Unloading cancels tasks and closes the HTTP session.
+Reset boundaries retain server epoch milliseconds. Resources expire at the window end; a changed window establishes a new baseline without false increase/recovery events. Missing boundaries mean unknown reset times. Account sample differences do not establish per-message costs, recharge events or the actor causing an increase.
 
-## Development and release
+## Administrator commands
+
+- `/resource [current|all|ID]`: cached resource status. Default current includes explicitly authorized additional accounts.
+- `/resource all`: discover all configured host providers and report monitored, unsupported and unavailable sources.
+- `/resource_refresh [current|all|ID]`: refresh selected accounts subject to shared endpoint/key throttling.
+
+Administrators may query outside the AI allowlist. Do not run exact-mode commands in unauthorized groups. Background failures back off independently; one unsupported provider does not block the others. Internal provider IDs and raw responses are not placed in AI context.
+
+## Memory, persistence and migration
+
+Current observations are temporary user content, excluded from native AstrBot history, leaving System Prompt unchanged. At most 32 sources and 16 resources per source are rendered. Resource observations, thresholds, freshness, events and memory cursors are independent.
+
+Optional Mnemosyne 2.6.x requires its tool, Embedding provider and vector backend enabled. `memory_enabled` defaults to false; `memory_sessions` must also belong to allowed_sessions. After a real message send, meaningful historical events from the current/authorized extra accounts are coalesced into one background write. No routine snapshots. The per-session write/retry interval defaults to 3600 seconds (minimum 60). Each batch includes up to eight resources and eight events per resource; retention is 24 hours / 128 events per resource. Embedding may cost money. Cross-plugin writes are not transactional, so a crash before local acknowledgement can duplicate a memory. Bridge failure does not disable resource observations.
+
+All v0.1.0 root settings remain recognized. Legacy api_key/currency map to the explicit legacy DeepSeek account. When credential, currency and threshold semantics match, successful observations and memory watermarks migrate from state.json; the old file is preserved. Changed credentials/units/rules establish a new baseline. New state lives in resources/, queries/ and memory-attempts.json under the plugin data directory. Back up corrupt state before recovery.
+
+Keys remain in AstrBot's plaintext configuration; secret only masks the UI. State contains one-way account fingerprints and derived facts, never keys or raw API responses. HTTPS host/path validation rejects userinfo, ports, query parameters and redirects. Other plugins can still summarize model-repeated facts: allowlists and granularity remain the privacy boundary.
+
+## Development and validation
 
 ```bash
 python -m pip install -r requirements.txt ruff==0.15.22
@@ -77,6 +81,6 @@ python -m ruff format --check .
 python scripts/build.py
 ```
 
-Host compatibility tests run when AstrBot is importable and explicitly skip otherwise. Tests do not use real API keys or spend account credits. CI checks Python 3.12/3.13 core tests, formatting and the installation ZIP. See [development notes](DEVELOPMENT.md) for research, boundaries and provider extension guidance.
+See [development/research](DEVELOPMENT.md), [contribution guide](CONTRIBUTING.md) and [release preparation](RELEASE_NOTES_0.2.0.md). Tests use mocked provider responses; optional host and Mnemosyne source probes are reported separately. No authenticated account query, live QQ conversation or actual vector write is claimed. Preparing a ZIP does not publish a Release.
 
-Source is available at [VeroniCup/astrbot_plugin_resource_awareness](https://github.com/VeroniCup/astrbot_plugin_resource_awareness) under the [MIT license](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md). Live acceptance remains pending; this preview is not a stable release. The package workflow does not publish GitHub Releases automatically.
+Inspired by [Balance Get by SakuraChiyo0v0](https://github.com/SakuraChiyo0v0/astrbot_plugin_balance_get). Its README and LICENSE disagree; this MIT project independently implements equivalent capabilities without copying its source.

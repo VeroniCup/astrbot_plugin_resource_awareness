@@ -1,4 +1,4 @@
-"""AstrBot adapter; polling, current facts, and optional historical event delivery."""
+"""AstrBot adapter for independent, selected provider/account resources."""
 
 import asyncio
 from contextlib import suppress
@@ -10,9 +10,9 @@ from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 from astrbot.core.agent.message import TextPart
 
-from .resource_state.core import ResourceState, Settings
+from .resource_state.accounts import Accounts
+from .resource_state.core import Settings
 from .resource_state.memory import remember
-from .resource_state.source import fetch_balance
 from .resource_state.storage import JsonStorage
 
 
@@ -21,29 +21,33 @@ class ResourceAwareness(Star):
         super().__init__(context)
         self.config = config
         self.settings = Settings.from_config(config)
-        self.http = None
-        self.engine = None
-        self.poller = None
+        self.http = self.poller = self.accounts = None
         self.memory_tasks = {}
         self.memory_status = "disabled"
-        self.ready = False
-        self.closing = False
+        self.ready = self.closing = False
+        self.memory_attempts = {}
+
+    @property
+    def engine(self):
+        # Compatibility for the original single-account diagnostic/test callers.
+        for account in self.accounts.items.values():
+            for engine in account["engines"].values():
+                return engine
+        return None
 
     async def initialize(self):
         if not self.config.get("enabled", True):
             return
-        path = StarTools.get_data_dir("astrbot_plugin_resource_awareness") / "state.json"
+        directory = StarTools.get_data_dir("astrbot_plugin_resource_awareness")
         self.http = aiohttp.ClientSession(trust_env=False)
-
-        async def fetch():
-            return await fetch_balance(self.http, self.settings.key, self.settings.currency)
-
-        self.engine = ResourceState(self.settings, JsonStorage(path), fetch)
+        self.accounts = Accounts(self.config, self.context, self.http, directory)
         try:
-            await self.engine.load()
+            await self.accounts.configure()
+            self.memory_storage = JsonStorage(directory / "memory-attempts.json")
+            self.memory_attempts = await self.memory_storage.load() or {}
         except Exception:
             logger.error(
-                "[resource_awareness] Cannot load state; collection disabled. Preserve state.json for recovery."
+                "[resource_awareness] Account configuration/state invalid; initialization stopped."
             )
             await self.http.close()
             return
@@ -53,28 +57,27 @@ class ResourceAwareness(Star):
         self.poller = asyncio.create_task(self._poll())
 
     async def _poll(self):
-        failures = 0
         while True:
-            try:
-                await self.engine.refresh()
-                failures = failures + 1 if self.engine.state["error"] else 0
-            except Exception:
-                failures += 1
-                logger.warning("[resource_awareness] Collection/storage failed; will retry.")
-            delay = min(
-                self.settings.poll_seconds * (2 ** min(failures, 4)),
-                max(self.settings.poll_seconds, 86400),
-            )
-            await asyncio.sleep(delay)
+            identities = set(self.accounts.aliases.values())
+            for identity in identities:
+                try:
+                    await self.accounts.refresh(identity)
+                except Exception:
+                    logger.warning(
+                        "[resource_awareness] Account refresh failed; other accounts continue."
+                    )
+            await asyncio.sleep(1)
 
     @filter.on_llm_request(priority=-50)
     async def inject(self, event: AstrMessageEvent, req: ProviderRequest):
         if not self.ready or event.unified_msg_origin not in self.settings.sessions:
             return
-        # Track per request, not per event: tool loops may construct a new request.
         if getattr(req, "_resource_awareness_injected", False):
             return
-        req.extra_user_content_parts.append(TextPart(text=self.engine.render()).mark_as_temp())
+        alias = await self.accounts.active(event)
+        limit = max(1000, min(20000, int(self.config.get("max_context_chars", 6000))))
+        text = self.accounts.render(self.accounts.selected(alias), limit=limit)
+        req.extra_user_content_parts.append(TextPart(text=text).mark_as_temp())
         req._resource_awareness_injected = True
 
     @filter.after_message_sent()
@@ -88,50 +91,84 @@ class ResourceAwareness(Star):
             or session in self.memory_tasks
         ):
             return
-        events = self.engine.pending(session)
-        if not events:
+        now = self.accounts.clock()
+        if now - self.memory_attempts.get(session, 0) < self.settings.memory_interval:
             return
-        task = asyncio.create_task(self._write_memory(event, session, events))
-        self.memory_tasks[session] = task
-        task.add_done_callback(lambda _: self.memory_tasks.pop(session, None))
+        alias = await self.accounts.active(event)
+        batches = []
+        for identity in self.accounts.selected(alias):
+            account = self.accounts.items.get(identity)
+            if account:
+                for engine in account["engines"].values():
+                    events = engine.pending(session)
+                    if events:
+                        batches.append((engine, events))
+        if batches:
+            task = asyncio.create_task(self._write_memory(event, session, batches))
+            self.memory_tasks[session] = task
+            task.add_done_callback(lambda _: self.memory_tasks.pop(session, None))
 
-    async def _write_memory(self, event, session, events):
+    async def _write_memory(self, event, session, batches):
+        # One bounded write per session, with independent watermarks for included resources.
+        batches = batches[:8]
+        while (
+            len(batches) > 1
+            and len("\n".join(e.memory_text(events) for e, events in batches)) > 3000
+        ):
+            batches.pop()
         try:
-            await self.engine.mark_attempt(session)
-            self.memory_status = await remember(
-                self.context, event, self.engine.memory_text(events)
-            )
+            self.memory_attempts[session] = self.accounts.clock()
+            self.memory_attempts = {
+                k: v for k, v in self.memory_attempts.items() if k in self.settings.memory_sessions
+            }
+            await self.memory_storage.save(self.memory_attempts)
+            for engine, _ in batches:
+                await engine.mark_attempt(session)
+            text = "\n".join(engine.memory_text(events) for engine, events in batches)
+            self.memory_status = await remember(self.context, event, text)
             if self.memory_status == "stored":
-                await self.engine.mark_delivered(session, events[-1]["id"])
+                for engine, events in batches:
+                    await engine.mark_delivered(session, events[-1]["id"])
         except Exception:
             self.memory_status = "write_or_storage_failed"
             logger.warning("[resource_awareness] Historical event delivery failed.")
 
+    async def _selection(self, event, target):
+        if target == "all":
+            for provider in getattr(self.context, "get_all_providers", lambda: [])():
+                try:
+                    await self.accounts.provider(provider)
+                except Exception:
+                    continue
+        alias = await self.accounts.active(event) if target == "current" else target
+        return self.accounts.selected(
+            alias, all_accounts=target == "all", extras=target == "current"
+        )
+
     @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("resource")
-    async def status(self, event: AstrMessageEvent):
-        """管理员查看资源缓存与记忆联动状态；不会触发联网。"""
+    async def status(self, event: AstrMessageEvent, target: str = "current"):
+        """管理员查看 current、all 或指定 provider/account ID 的资源缓存。"""
         if not self.ready:
             yield event.plain_result("Resource awareness is disabled or initialization failed.")
             return
-        yield event.plain_result(self.engine.render() + f"\nMemory bridge: {self.memory_status}.")
+        selected = await self._selection(event, target)
+        yield event.plain_result(
+            self.accounts.render(selected) + f"\nMemory bridge: {self.memory_status}."
+        )
 
     @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("resource_refresh")
-    async def manual_refresh(self, event: AstrMessageEvent):
-        """管理员刷新资源缓存；与定时任务共享至少 60 秒的请求间隔。"""
+    async def manual_refresh(self, event: AstrMessageEvent, target: str = "current"):
+        """管理员刷新 current、all 或指定 provider/account ID；共享60秒限频。"""
         if not self.ready:
             yield event.plain_result("Resource awareness is disabled or initialization failed.")
             return
-        try:
-            refreshed = await self.engine.refresh()
-        except Exception:
-            yield event.plain_result(
-                "Resource refresh/storage failed; no upstream details exposed."
-            )
-            return
-        prefix = "Refresh attempted." if refreshed else "Using cache (60-second request limit)."
-        yield event.plain_result(prefix + "\n" + self.engine.render())
+        selected = await self._selection(event, target)
+        for identity in selected:
+            if identity in self.accounts.items:
+                await self.accounts.refresh(identity, manual=True)
+        yield event.plain_result(self.accounts.render(selected))
 
     async def terminate(self):
         self.closing = True

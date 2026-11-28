@@ -6,7 +6,7 @@
   },
   "api_key": {
     "type": "string",
-    "description": "DeepSeek 官方 API Key",
+    "description": "v0.1.0 兼容：显式 DeepSeek Key（可留空）",
     "hint": "只发送至 api.deepseek.com，不支持中转余额接口；配置文件仍为明文。",
     "secret": true,
     "default": ""
@@ -82,5 +82,148 @@
     "type": "int",
     "description": "每个会话的记忆写入/重试最小间隔（秒，最少60）",
     "default": 3600
+  },
+  "auto_monitor_active": {
+    "type": "bool",
+    "description": "识别当前 AstrBot Provider，仅对校验通过的官方主机复用凭据",
+    "default": true
+  },
+  "monitored_provider_ids": {
+    "type": "list",
+    "description": "额外定时监测的 AstrBot Provider ID",
+    "default": []
+  },
+  "additional_accounts": {
+    "type": "list",
+    "description": "除当前 Provider 外，允许注入和写记忆的显式账户 ID",
+    "default": []
+  },
+  "accounts": {
+    "type": "template_list",
+    "description": "显式监测账户；同 endpoint 与 Key 自动合并，首个配置的策略生效",
+    "default": [],
+    "templates": {
+      "account": {
+        "name": "Account",
+        "items": {
+          "id": {
+            "type": "string",
+            "description": "账户别名（不能为 current/all/legacy）",
+            "default": ""
+          },
+          "provider_id": {
+            "type": "string",
+            "description": "复用的 AstrBot Provider ID，空表示完全显式配置",
+            "default": "",
+            "_special": "select_provider"
+          },
+          "base_url": {
+            "type": "string",
+            "description": "可信官方 API base，留空沿用 Provider",
+            "default": ""
+          },
+          "api_key": {
+            "type": "string",
+            "description": "显式 Key，留空复用选中 Provider（若已设置）",
+            "default": "",
+            "secret": true
+          },
+          "kind": {
+            "type": "string",
+            "description": "MiniMax资源类型；auto以官方CLI的 sk-api- 规则区分",
+            "options": [
+              "auto",
+              "balance",
+              "quota"
+            ],
+            "default": "auto"
+          },
+          "poll_seconds": {
+            "type": "int",
+            "description": "定时查询间隔（秒，最少60）",
+            "default": 900
+          },
+          "max_age_seconds": {
+            "type": "int",
+            "description": "成功观测有效期（秒，最少60）",
+            "default": 1800
+          },
+          "thresholds": {
+            "type": "list",
+            "description": "余额阈值（与所选币种一致，最多8个）",
+            "hint": "使用十进制字符串，例如 10 和 30；空列表关闭阈值。首次观测建立基线，不写事件。",
+            "default": [
+              "10",
+              "30"
+            ]
+          },
+          "hysteresis": {
+            "type": "string",
+            "description": "恢复回差",
+            "hint": "余额达到阈值加回差后才恢复，必须大于0。",
+            "default": "2"
+          },
+          "significant_increase": {
+            "type": "string",
+            "description": "生成历史事件的最小相邻采样余额增量",
+            "hint": "只表示观测余额增加，不代表用户充值；必须大于0。",
+            "default": "10"
+          },
+          "resource_rules": {
+            "type": "template_list",
+            "description": "按资源ID覆盖策略（单位独立；percent阈值是百分比）",
+            "default": [],
+            "templates": {
+              "rule": {
+                "name": "Resource rule",
+                "items": {
+                  "resource": {
+                    "type": "string",
+                    "description": "例如 quota:general:weekly 或 balance:CNY",
+                    "default": ""
+                  },
+                  "poll_seconds": {
+                    "type": "int",
+                    "description": "定时查询间隔（秒，最少60）",
+                    "default": 900
+                  },
+                  "max_age_seconds": {
+                    "type": "int",
+                    "description": "成功观测有效期（秒，最少60）",
+                    "default": 1800
+                  },
+                  "thresholds": {
+                    "type": "list",
+                    "description": "余额阈值（与所选币种一致，最多8个）",
+                    "hint": "使用十进制字符串，例如 10 和 30；空列表关闭阈值。首次观测建立基线，不写事件。",
+                    "default": [
+                      "10",
+                      "30"
+                    ]
+                  },
+                  "hysteresis": {
+                    "type": "string",
+                    "description": "恢复回差",
+                    "hint": "余额达到阈值加回差后才恢复，必须大于0。",
+                    "default": "2"
+                  },
+                  "significant_increase": {
+                    "type": "string",
+                    "description": "生成历史事件的最小相邻采样余额增量",
+                    "hint": "只表示观测余额增加，不代表用户充值；必须大于0。",
+                    "default": "10"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "max_context_chars": {
+    "type": "int",
+    "description": "每轮资源上下文字符预算（1000至20000）",
+    "default": 6000
   }
 }

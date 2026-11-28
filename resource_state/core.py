@@ -38,7 +38,7 @@ class Settings:
             or any(v < 0 for v in thresholds)
             or hysteresis <= 0
             or increase <= 0
-            or currency not in ("CNY", "USD")
+            or currency not in ("CNY", "USD", "CA", "account_currency", "percent")
             or detail not in ("summary", "exact")
         ):
             raise ValueError("invalid_resource_configuration")
@@ -123,10 +123,12 @@ class ResourceState:
                         amount(event["threshold"])
                     timestamp(event["at"])
                 if saved["snapshot"]:
-                    amount(saved["snapshot"]["balance"])
+                    if saved["snapshot"]["balance"] is not None:
+                        amount(saved["snapshot"]["balance"])
                     timestamp(saved["snapshot"]["observed_at"])
                     if (
-                        not isinstance(saved["snapshot"]["available"], bool)
+                        saved["snapshot"]["available"] is not None
+                        and not isinstance(saved["snapshot"]["available"], bool)
                         or saved["snapshot"]["currency"] != self.settings.currency
                     ):
                         raise ValueError("invalid_snapshot")
@@ -160,17 +162,29 @@ class ResourceState:
 
     def observe(self, observation, now):
         previous = self.state["snapshot"]
-        value = amount(observation["balance"])
+        if (
+            previous
+            and previous.get("window") == observation.get("window")
+            and observation["available"] is not None
+            and previous["available"] is not None
+            and observation["available"] != previous["available"]
+        ):
+            self.add_event(
+                "availability_restored" if observation["available"] else "availability_lost", now
+            )
+        value = amount(observation["balance"]) if observation["balance"] is not None else None
+        if previous and (
+            previous.get("window") != observation.get("window")
+            or previous["balance"] is None
+            or value is None
+        ):
+            previous = None
+            self.state["low"] = {}
         if previous:
             delta = value - amount(previous["balance"])
             if delta >= self.settings.significant_increase:
                 self.add_event("balance_increased", now)
-            if observation["available"] != previous["available"]:
-                self.add_event(
-                    "availability_restored" if observation["available"] else "availability_lost",
-                    now,
-                )
-        for threshold in self.settings.thresholds:
+        for threshold in self.settings.thresholds if value is not None else ():
             key = str(threshold)
             was_low = self.state["low"].get(key, value <= threshold)
             low = value < threshold + self.settings.hysteresis if was_low else value <= threshold
@@ -199,6 +213,9 @@ class ResourceState:
         snap = self.state["snapshot"]
         if not snap:
             return "unknown"
+        window = snap.get("window")
+        if window and self.clock() * 1000 >= float(window[1]):
+            return "stale"
         age = self.clock() - snap["observed_at"]
         return "fresh" if 0 <= age <= self.settings.max_age else "stale"
 
@@ -207,26 +224,31 @@ class ResourceState:
         snap = self.state["snapshot"]
         lines = [
             "[resource_awareness: current account observation]",
-            "Source: DeepSeek official balance API.",
+            getattr(self, "source_label", "Source: DeepSeek official balance API."),
         ]
         query_status = self.state["error"] or ("ok" if snap else "pending")
         lines.append(f"Freshness: {self.freshness()}; last_query: {query_status}.")
         if snap:
             lines.append(f"Observed at: {timestamp(snap['observed_at'])}.")
             if self.freshness() == "fresh":
-                lines.append(f"Account available for API calls: {snap['available']}.")
-                low = any(self.state["low"].values())
+                lines.append(f"Reported resource availability: {snap['available']}.")
+                lines.append(
+                    f"Resource type: {snap.get('kind', 'money')}; unit: {snap['currency']}; quota status: {snap.get('quota_status', 'n/a')}."
+                )
+                if snap.get("window"):
+                    lines.append(f"Reset window (epoch milliseconds): {snap['window']}.")
+                low = any(self.state["low"].values()) if snap["balance"] is not None else "unknown"
                 lines.append(f"Below configured threshold (with recovery hysteresis): {low}.")
-                if exact:
+                if exact and snap["balance"] is not None:
                     lines.append(
-                        f"Observed available balance: {snap['balance']} {snap['currency']}."
+                        f"Observed remaining resource: {snap['balance']} {snap['currency']}."
                     )
                 if "delta" in snap:
                     delta = amount(snap["delta"])
                     change = "increased" if delta > 0 else "decreased" if delta < 0 else "unchanged"
                     value = f" ({snap['delta']} {snap['currency']})" if exact else ""
                     lines.append(
-                        f"Account balance {change}{value} since sample at "
+                        f"Observed resource {change}{value} since sample at "
                         f"{timestamp(snap['previous_observed_at'])}; not a per-message cost."
                     )
             else:
@@ -270,7 +292,8 @@ class ResourceState:
 
     def memory_text(self, events):
         lines = [
-            "Historical resource events from DeepSeek API observations (not current account state)."
+            getattr(self, "source_label", "DeepSeek API")
+            + " historical resource events (not current account state)."
         ]
         for event in events[-8:]:
             line = f"{timestamp(event['at'])}: {EVENT_LABELS[event['kind']]}"
@@ -285,9 +308,9 @@ class ResourceState:
 
 
 EVENT_LABELS = {
-    "balance_increased": "a significant balance increase was observed; cause unknown",
-    "availability_lost": "the API reported account resources insufficient for calls",
-    "availability_restored": "the API reported account resources sufficient for calls again",
+    "balance_increased": "a significant resource increase was observed; cause unknown",
+    "availability_lost": "the API reported this resource unavailable",
+    "availability_restored": "the API reported this resource available again",
     "threshold_entered": "balance crossed into a configured low-resource range",
     "threshold_recovered": "balance recovered beyond a configured threshold and hysteresis",
 }

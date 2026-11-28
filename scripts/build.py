@@ -26,6 +26,7 @@ def build(destination=None):
             "DEVELOPMENT.md",
             "CHANGELOG.md",
             "CONTRIBUTING.md",
+            "RELEASE_NOTES_0.2.0.md",
         )
     ]
     paths += sorted((ROOT / "resource_state").glob("*.py"))

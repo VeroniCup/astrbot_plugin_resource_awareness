@@ -46,12 +46,10 @@ class AstrBotTests(unittest.IsolatedAsyncioTestCase):
                 return_value=self.path,
             ),
             patch(
-                "astrbot_plugin_resource_awareness.main.fetch_balance",
+                "astrbot_plugin_resource_awareness.resource_state.accounts.query",
                 new=AsyncMock(
                     return_value={
-                        "balance": "50",
-                        "currency": "CNY",
-                        "available": True,
+                        "balance:CNY": {"balance": "50", "currency": "CNY", "available": True},
                     }
                 ),
             ),
@@ -125,7 +123,18 @@ class AstrBotTests(unittest.IsolatedAsyncioTestCase):
 
         metadata = PluginManager._load_plugin_metadata(str(Path(__file__).resolve().parents[1]))
         self.assertEqual(metadata.name, "astrbot_plugin_resource_awareness")
-        self.assertEqual(metadata.version, "0.1.0")
+        self.assertEqual(metadata.version, "0.2.0")
+
+    async def test_new_configuration_schema_loads_on_actual_host(self):
+        import json
+
+        from astrbot.api import AstrBotConfig
+
+        root = Path(__file__).resolve().parents[1]
+        schema = json.loads((root / "_conf_schema.json").read_text())
+        config = AstrBotConfig(str(self.path / "config.json"), schema=schema)
+        self.assertEqual(config["accounts"], [])
+        self.assertTrue(config["auto_monitor_active"])
 
     async def test_disabled_initialization_does_not_create_client(self):
         plugin = ResourceAwareness(SimpleNamespace(), {"enabled": False})
@@ -133,3 +142,38 @@ class AstrBotTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(plugin.ready)
         self.assertIsNone(plugin.http)
         await plugin.terminate()
+
+    async def test_all_and_selected_commands_use_real_host_handlers(self):
+        from unittest.mock import Mock
+
+        providers = [
+            SimpleNamespace(
+                provider_config={"id": f"p{i}", "api_base": "https://api.deepseek.com/v1"},
+                get_current_key=Mock(return_value=f"fake-{i}"),
+            )
+            for i in range(2)
+        ]
+        unsupported = SimpleNamespace(
+            provider_config={"id": "unsupported", "api_base": "https://example.org"},
+            get_current_key=Mock(),
+        )
+        self.plugin.context.get_all_providers = lambda: [*providers, unsupported]
+        self.plugin.context.get_using_provider_async = AsyncMock(return_value=providers[0])
+        event = SimpleNamespace(
+            unified_msg_origin="test:FriendMessage:alice", plain_result=lambda text: text
+        )
+        output = [v async for v in self.plugin.status(event, "all")]
+        self.assertIn("unsupported_provider", output[0])
+        unsupported.get_current_key.assert_not_called()
+        self.plugin.accounts.config["additional_accounts"] = ["p1"]
+        self.assertEqual(len(await self.plugin._selection(event, "p0")), 1)
+        self.assertEqual(len(await self.plugin._selection(event, "current")), 2)
+        with patch(
+            "astrbot_plugin_resource_awareness.resource_state.accounts.query",
+            new=AsyncMock(
+                return_value={"balance:CNY": {"balance": "8", "currency": "CNY", "available": True}}
+            ),
+        ) as fetch:
+            output = [v async for v in self.plugin.manual_refresh(event, "p0")]
+            self.assertEqual(fetch.await_count, 1)
+        self.assertIn("fresh", output[0])
