@@ -18,6 +18,14 @@ async def remember(context, event, text):
     method = getattr(metadata.star_cls, "remember_memory_tool", None)
     if not callable(method):
         return "unsupported_interface"
+    config = getattr(metadata.star_cls, "config", {})
+    try:
+        limit = int(config.get("max_prompt_chars_for_embedding", 4000))
+    except (TypeError, ValueError):
+        return "unsupported_interface"
+    if len(text) > (limit if limit > 0 else 4000):
+        # Do not acknowledge a batch that the upstream tool would silently truncate.
+        return "memory_input_too_large"
     try:
         result = await asyncio.wait_for(method(event, text), timeout=30)
     except Exception:

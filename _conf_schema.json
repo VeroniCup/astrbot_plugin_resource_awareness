@@ -4,21 +4,171 @@
     "description": "启用插件（更改配置后重载）",
     "default": true
   },
-  "api_key": {
+  "allowed_sessions": {
+    "type": "list",
+    "description": "允许资源查询、AI 注入的完整 UMO 白名单",
+    "hint": "使用 /sid 获取完整 UMO；同时限制 AI 注入和管理员命令。空列表禁止查询。",
+    "default": []
+  },
+  "auto_monitor_active": {
+    "type": "bool",
+    "description": "识别当前 AstrBot Provider，仅对校验通过的官方主机复用凭据",
+    "default": true,
+    "hint": "默认按授权会话当前的 Provider 复用凭据；关闭后使用指定 Provider 列表或显式账户。"
+  },
+  "monitored_provider_ids": {
+    "type": "list",
+    "description": "额外定时监测的 AstrBot Provider ID",
+    "default": []
+  },
+  "monitor_all_providers": {
+    "type": "bool",
+    "description": "持续监控全部已配置的文本 Provider（仍只向授权会话提供信息）",
+    "default": false
+  },
+  "detail": {
     "type": "string",
-    "description": "DeepSeek 官方 API Key",
-    "hint": "只发送至 api.deepseek.com，不支持中转余额接口；配置文件仍为明文。",
-    "secret": true,
+    "description": "AI 上下文及历史记忆的信息粒度（管理员命令始终显示新鲜精确值）",
+    "options": [
+      "summary",
+      "exact"
+    ],
+    "default": "summary"
+  },
+  "display_timezone": {
+    "type": "string",
+    "description": "管理员命令的显示时区，留空跟随 AstrBot 时区，未配置时使用系统时区",
+    "hint": "可填 Asia/Shanghai、Europe/London 或 UTC；只改变显示，不影响 UTC 状态与历史记忆。",
     "default": ""
   },
-  "currency": {
-    "type": "string",
-    "description": "读取的币种",
-    "options": [
-      "CNY",
-      "USD"
-    ],
-    "default": "CNY"
+  "additional_accounts": {
+    "type": "list",
+    "description": "除当前 Provider 外，允许注入和写记忆的显式账户 ID",
+    "default": []
+  },
+  "accounts": {
+    "type": "template_list",
+    "description": "显式监测账户；同 endpoint 与 Key 自动合并，首个配置的策略生效",
+    "default": [],
+    "templates": {
+      "account": {
+        "name": "Account",
+        "items": {
+          "id": {
+            "type": "string",
+            "description": "可读账户别名，用于命令、AI 和记忆（不能为 current/all/monitored/legacy）",
+            "default": ""
+          },
+          "provider_id": {
+            "type": "string",
+            "description": "复用的 AstrBot Provider ID，空表示完全显式配置",
+            "default": "",
+            "_special": "select_provider"
+          },
+          "base_url": {
+            "type": "string",
+            "description": "可信官方 API base，留空沿用 Provider",
+            "default": ""
+          },
+          "api_key": {
+            "type": "string",
+            "description": "显式 Key，留空复用选中 Provider（若已设置）",
+            "default": "",
+            "secret": true
+          },
+          "kind": {
+            "type": "string",
+            "description": "MiniMax资源类型：auto按官方CLI规则区分按量余额和套餐额度",
+            "options": [
+              "auto",
+              "balance",
+              "quota"
+            ],
+            "hint": "sk-api- 查询现金余额，其他凭据尝试套餐接口；无法据此前缀确认已订阅。quota 需有对应套餐权限。",
+            "default": "auto"
+          },
+          "poll_seconds": {
+            "type": "int",
+            "description": "定时查询间隔（秒，最少60）",
+            "default": 900
+          },
+          "max_age_seconds": {
+            "type": "int",
+            "description": "成功观测有效期（秒，最少60）",
+            "default": 1800
+          },
+          "thresholds": {
+            "type": "list",
+            "description": "余额阈值（与所选币种一致，最多8个）",
+            "hint": "使用十进制字符串，例如 10 和 30；空列表关闭阈值。首次观测建立基线，不写事件。",
+            "default": [
+              "10",
+              "30"
+            ]
+          },
+          "hysteresis": {
+            "type": "string",
+            "description": "恢复回差",
+            "hint": "余额达到阈值加回差后才恢复，必须大于0。",
+            "default": "2"
+          },
+          "significant_increase": {
+            "type": "string",
+            "description": "生成历史事件的最小相邻采样余额增量",
+            "hint": "只表示观测余额增加，不代表用户充值；必须大于0。",
+            "default": "10"
+          },
+          "resource_rules": {
+            "type": "template_list",
+            "description": "按资源ID覆盖策略（单位独立；percent阈值是百分比）",
+            "default": [],
+            "templates": {
+              "rule": {
+                "name": "Resource rule",
+                "items": {
+                  "resource": {
+                    "type": "string",
+                    "description": "例如 quota:general:weekly 或 balance:CNY",
+                    "default": ""
+                  },
+                  "poll_seconds": {
+                    "type": "int",
+                    "description": "定时查询间隔（秒，最少60）",
+                    "default": 900
+                  },
+                  "max_age_seconds": {
+                    "type": "int",
+                    "description": "成功观测有效期（秒，最少60）",
+                    "default": 1800
+                  },
+                  "thresholds": {
+                    "type": "list",
+                    "description": "余额阈值（与所选币种一致，最多8个）",
+                    "hint": "使用十进制字符串，例如 10 和 30；空列表关闭阈值。首次观测建立基线，不写事件。",
+                    "default": [
+                      "10",
+                      "30"
+                    ]
+                  },
+                  "hysteresis": {
+                    "type": "string",
+                    "description": "恢复回差",
+                    "hint": "余额达到阈值加回差后才恢复，必须大于0。",
+                    "default": "2"
+                  },
+                  "significant_increase": {
+                    "type": "string",
+                    "description": "生成历史事件的最小相邻采样余额增量",
+                    "hint": "只表示观测余额增加，不代表用户充值；必须大于0。",
+                    "default": "10"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   },
   "poll_seconds": {
     "type": "int",
@@ -51,21 +201,6 @@
     "hint": "只表示观测余额增加，不代表用户充值；必须大于0。",
     "default": "10"
   },
-  "allowed_sessions": {
-    "type": "list",
-    "description": "允许向 AI 提供资源信息的完整 UMO 白名单",
-    "hint": "使用 /sid 获取完整会话标识；空列表不向任何会话注入。最多100个。",
-    "default": []
-  },
-  "detail": {
-    "type": "string",
-    "description": "信息粒度（AI上下文、管理员命令及记忆共用）",
-    "options": [
-      "summary",
-      "exact"
-    ],
-    "default": "summary"
-  },
   "memory_enabled": {
     "type": "bool",
     "description": "将有意义的历史事件写入 Mnemosyne",
@@ -82,5 +217,26 @@
     "type": "int",
     "description": "每个会话的记忆写入/重试最小间隔（秒，最少60）",
     "default": 3600
+  },
+  "max_context_chars": {
+    "type": "int",
+    "description": "每轮资源上下文字符预算（1000至20000）",
+    "default": 6000
+  },
+  "api_key": {
+    "type": "string",
+    "description": "旧版兼容 Key（新配置留空，默认复用 AstrBot Provider）",
+    "hint": "只发送至 api.deepseek.com，不支持中转余额接口；配置文件仍为明文。",
+    "secret": true,
+    "default": ""
+  },
+  "currency": {
+    "type": "string",
+    "description": "旧版兼容币种（用于单账户状态迁移）",
+    "options": [
+      "CNY",
+      "USD"
+    ],
+    "default": "CNY"
   }
 }

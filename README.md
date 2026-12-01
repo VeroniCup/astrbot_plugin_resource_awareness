@@ -1,97 +1,123 @@
 # AstrBot Resource Awareness
 
-[English](README_EN.md)
+[English](README_EN.md) · [MIT](LICENSE)
 
-为 AI 提供真实的 API 资源状态，由当前人格自主理解和表达。当前版本为 **0.1.0 预览版**，先支持一个 DeepSeek 官方账户，可选将重要变化写入 Mnemosyne。
+**v0.2.2**：独立的多服务商、多账户资源感知插件。插件提供真实观测，AI 根据既有人格自主理解；不生成情绪、台词或模拟资源，不依赖 Balance Get。
 
-## 功能
+## 服务商与事实边界
 
-- 配置定时采样、缓存有效期及管理员手动刷新，所有查询共享最少 60 秒间隔。
-- 按币种读取可用余额与相邻采样差额，检测阈值进入与恢复、账户可用性变化，以及显著余额增加。
-- 当前状态通过临时用户内容注入，保留稳定 System Prompt；不将临时块保存到 AstrBot 原生历史。
-- 可选把最近的重要变化写入 Mnemosyne，包含 UTC 观测时间和“历史事件”说明；普通采样不写记忆。
-- 查询失败保留上次观测并显示错误类别；超过有效期不再给模型提供旧金额和旧可用性。
-- 白名单决定可见会话，可选择定性摘要或精确余额。插件不定义情绪、角色生活或台词。
+| 来源 | 支持内容 | 限制 |
+| --- | --- | --- |
+| DeepSeek | 官方账户余额，CNY/USD 独立资源 | 不跨币种汇总 |
+| Moonshot AI | 国内 `api.moonshot.cn` 可用余额，CNY | 国际站暂不声称支持 |
+| ChatAnywhere | 官方 POST 查询的 `balanceTotal`，CA 单位 | 不使用旧版“订阅上限减99天用量”估算；未返回账户可用性时为未知 |
+| MiniMax 国内/国际 | `/account/query_balance` 按量余额；`/v1/token_plan/remains` Token/M Plan 窗口配额 | 详见下文；不查询网页私有账户接口 |
+| SiliconCloud | 识别并明确报告 `endpoint_retired` | 官方已停止 `/user/info`，尚未核实替代账户接口，因此不联网请求旧接口、不返回假余额 |
 
-不统计 Token 或成本，不发送主动消息，不修改其他插件或 AstrBot 核心。扩展服务商时只需新增查询实现，不需要通用环境框架。
+余额是账户采样，差额可能来自多个客户端；余额增加不证明有人充值，也不能换算为单次对话或 Token 成本。Token 成本统计不在本版范围。
 
-## 安装
+## 安装与配置
 
-要求 Python 3.12+、AstrBot `>=4.29.4,<5`。已在 macOS AstrBot Desktop 4.29.4 的真实 Python、请求对象、历史序列化和插件装饰器上做隔离测试；QQ 对话及真实付费 API 尚未端到端验证。更高版本需继续验证。
+要求 AstrBot `>=4.29.4,<5`、Python 3.12+。0.2.2 已完成本地部署验收，目前仅提供源码，尚未创建 Release。源码仓库：
 
-在 AstrBot 插件管理页选择从 ZIP 安装，使用本地生成的 `astrbot_plugin_resource_awareness-0.1.0.zip`。也可将本目录完整放入 `data/plugins/astrbot_plugin_resource_awareness/` 后重载插件。从链接安装时填写 `https://github.com/VeroniCup/astrbot_plugin_resource_awareness`。
+`https://github.com/VeroniCup/astrbot_plugin_resource_awareness`
 
-运行依赖为 `aiohttp` 与 `packaging`，目标 AstrBot 已自带；`requirements.txt` 同时声明这两项。无需另起数据库或使用 LLM 做状态计算。
+可从仓库安装，或自行构建 `astrbot_plugin_resource_awareness-0.2.2.zip`，将完整插件目录放入 `data/plugins/astrbot_plugin_resource_awareness/`。只依赖目标 AstrBot 已有的 aiohttp、packaging。
 
-## 最小配置
+1. 在授权会话运行 `/sid`，将完整 UMO 填入 `allowed_sessions`；空白名单禁止 AI 注入和管理员命令查询。
+2. `auto_monitor_active=true` 自动识别当前会话 Provider，仅对严格允许的官方 HTTPS 主机复用当前 Key。默认从已授权会话的当前路由发现账户，无需再填写 Key；新账户等待后台首次采样，请求钩子本身不查询余额。
+3. `monitored_provider_ids` 指定额外定时采样的 AstrBot Provider；`accounts` 可显式提供 Key，或按 `provider_id` 复用一个 Provider。额外账户只有在 `additional_accounts` 中授权后才进入普通对话上下文与记忆。
+4. 保存配置并重载。管理员运行 `/刷新余额`，检查结果。
 
-1. 在插件配置中填写 DeepSeek 官方 API Key。Key 只发送至固定的 `https://api.deepseek.com/user/balance`，不跟随重定向，不读取其他 Provider 的 Key。
-2. 在授权会话运行 AstrBot 的 `/sid`，把返回的完整 UMO 放入 `allowed_sessions`。默认空白名单，不向任何会话注入。
-3. 选择账户的 `currency`，设置阈值。默认每 900 秒查询一次，成功观测在 1800 秒内有效。
-4. 保存配置并重载插件。管理员运行 `/resource_refresh`，再发送普通消息验证。命令查询失败时显示安全错误类别，不打印上游响应。
-
-首次配置示例（只展示非敏感字段）：
+账户级策略示例（复用 AstrBot 已配置的 Provider，不填写 Key）：
 
 ```json
 {
-  "currency": "CNY",
-  "poll_seconds": 900,
-  "max_age_seconds": 1800,
-  "thresholds": ["10", "30"],
-  "hysteresis": "2",
-  "significant_increase": "10",
-  "allowed_sessions": ["平台实例:FriendMessage:完整会话标识"],
-  "detail": "summary",
-  "memory_enabled": false
+  "accounts": [{
+    "id": "minimax-plan",
+    "provider_id": "AstrBot中已有的MiniMaxProviderID",
+    "kind": "quota",
+    "poll_seconds": 900,
+    "resource_rules": [{
+      "resource": "quota:general:weekly",
+      "thresholds": ["10", "25"],
+      "hysteresis": "2",
+      "poll_seconds": 1800,
+      "max_age_seconds": 3600
+    }]
+  }],
+  "additional_accounts": ["minimax-plan"]
 }
 ```
 
-此处 UMO 是占位示例；以 `/sid` 返回值为准，不手工拼接 QQ 号。白名单授权的是整个会话，群聊需按整个群可见来评估。管理员命令可在白名单外查询，因此不要在未经授权的群中执行精确余额命令。
+也可在 `accounts` 行设置 `provider_id`，省略 Key 与 base，以复用已配置凭据。账户别名不能重复，不能占用另一个 Provider 的 ID；同名 Provider 的策略行须绑定该 Provider。国内与国际 Key 不互换；没有显式 Key 时，不允许覆盖成另一个主机来发送宿主凭据。
 
-## 配置项
+### 配置字段
 
-| 字段 | 默认值 | 行为 |
+| 配置 | 默认 | 说明 |
 | --- | --- | --- |
-| `enabled` | `true` | 关闭后不创建采集任务或 HTTP 客户端 |
-| `api_key` | 空 | 显式配置一个 DeepSeek 官方账户；留空不联网 |
-| `currency` | `CNY` | `CNY` / `USD`；缺失所选币种视为未知，不跨币种加总 |
-| `poll_seconds` | `900` | 定时查询秒数，最小 60；失败会指数退避，手动刷新仍受 60 秒限制 |
-| `max_age_seconds` | `1800` | 观测有效期秒数，最小 60；建议不小于正常查询间隔 |
-| `thresholds` | `["10","30"]` | 所选币种的非负阈值，最多 8 个；空列表关闭阈值事件 |
-| `hysteresis` | `"2"` | 正数；进入条件为余额 ≤ 阈值，恢复条件为余额 ≥ 阈值加回差 |
-| `significant_increase` | `"10"` | 正数；相邻采样增加达到此值才记录增加事件 |
-| `allowed_sessions` | `[]` | 完整 UMO 白名单，最多 100 个 |
-| `detail` | `summary` | `summary` 不透露具体金额或阈值；`exact` 提供新鲜金额与历史事件阈值 |
-| `memory_enabled` | `false` | 开启 Mnemosyne 历史事件桥接 |
-| `memory_sessions` | `[]` | 允许写入记忆的 UMO，必须同时在可见白名单中 |
-| `memory_interval_seconds` | `3600` | 每会话记忆写入或重试的最小间隔，最少 60 秒 |
+| `enabled` | true | 总开关，保存后重载 |
+| `auto_monitor_active` | true | 识别并监测当前会话的受支持 Provider |
+| `monitored_provider_ids` | [] | 额外持续监测的 Provider ID；关闭自动识别可只监控此列表 |
+| `monitor_all_providers` | false | 持续监控全部文本 Provider；不扩大 AI 可见范围 |
+| `accounts` | [] | 显式账户：id、provider_id、base_url、api_key、kind 与策略 |
+| `additional_accounts` | [] | 普通对话中额外允许展示的账户别名 |
+| `allowed_sessions` | [] | 最多100个完整 UMO；同时限制命令、上下文及记忆 |
+| `display_timezone` | 空 | 管理员显示时区，默认跟随 AstrBot 时区（未配置时使用系统时区）；可填 Asia/Shanghai、Europe/London、UTC；状态和记忆仍用 UTC |
+| `detail` | summary | 仅作用于 AI 上下文与记忆；管理员命令独立显示新鲜精确值 |
+| `poll_seconds` | 900 | 默认采样秒数，最少60 |
+| `max_age_seconds` | 1800 | 成功观测有效期，最少60 |
+| `thresholds` | ["10","30"] | 最多8个非负阈值；以各资源自己的单位解释，不是统一金额 |
+| `hysteresis` | "2" | 正数；余额≤阈值进入低资源，≥阈值加回差恢复 |
+| `significant_increase` | "10" | 相邻同窗口采样的显著增量阈值，正数 |
+| `memory_enabled` | false | 可选 Mnemosyne 2.6.x 历史事件写入 |
+| `memory_sessions` | [] | 必须同时在可见白名单内 |
+| `memory_interval_seconds` | 3600 | 每会话写入或重试的最小间隔，最少60 |
+| `api_key`、`currency` | 空、CNY | 保留 v0.1.0 的显式 DeepSeek 配置，映射为 `legacy` 账户 |
 
-首次成功采样只建立基线，不伪造余额下降或恢复事件。相邻采样跨越多个阈值会生成多个事件；频繁小额消耗不会逐笔写入。余额增加不等于充值，账户余额变化也不能归因为某一条对话。Key、币种或阈值语义改变后旧采样基线作废；首次新查询前当前余额未知。
+账户行可覆盖采样和阈值策略；`resource_rules` 通过精确资源 ID 进一步覆盖，例如 `balance:CNY`、`balance:account_currency`、`quota:general:interval`。规则表单有完整默认值，检查后保存。数值来源使用十进制，缺字段或业务失败不补零。相同查询 endpoint 与 Key 共享一次请求、缓存与策略，重复定义以首个配置为准；不同币种和窗口始终独立。
 
-## Mnemosyne 联动
+### MiniMax
 
-当前兼容 Mnemosyne **2.6.x 正式版**的现有 `remember_memory_tool` 入口。需要 Mnemosyne 已启用，记忆工具已开启，并配置好 Embedding 和向量库。该路径无需 LLM 总结，但 Embedding 可能产生费用。
+- `https://api.minimax.cn`（国内）、兼容旧地址 `https://api.minimaxi.com` 与 `https://api.minimax.io`（国际）均使用第一方 CLI 核实的接口。`kind=auto` 按 CLI 的规则：`sk-api-` API Key 查询按量余额，其他 Key 查询订阅配额；可显式选 balance/quota。OAuth 登录和刷新不在本版范围。
+- `available_amount` 优先采用 API 明确的 CNY/USD（RMB 归一为 CNY）。币种缺失时，仅按严格校验的官方国内/国际地址推断 CNY/USD，并标明依据；异常或冲突值保留未知。未知币种补全保留事件和记忆水位，不换算金额、不产生虚假变化。
+- 订阅额度按模型、interval/weekly 窗口分别保存。只采用明确的剩余百分比，单位为 percent；不将含义有新旧差异的 `usage_count` 当成剩余 Token。缺失百分比时数量未知。
+- 明确报告无限、无套餐和耗尽/冲突状态；不会把 `0/0` 自动说成100%可用。若服务端明确返回周额度倍率 `weekly_boost_permille`，按原始剩余比例乘以倍率展示，可能超过100%；不推算 Token 或现金价值。倍率口径变化重新建立比较基线。
+- 重置起止时间按服务端 epoch 毫秒保存，并显示为带时区的可读时间；不硬编码5小时或一周的长度。窗口结束即过期，窗口改变只建立新基线，不伪造资源恢复或充值事件。无窗口字段时重置时间未知。
 
-启用 `memory_enabled` 并填写 `memory_sessions`。本插件在该会话成功发送消息后异步尝试写入，查询定时器不会伪造聊天事件或跨会话写记忆。无后续对话时不写入；事件保留 24 小时，最多 128 条，单次合并最新 8 条。超出这些限制的旧事件会被裁剪，以控制写入成本与记忆污染。
+国内现金余额已完成真实查询及 QQ 展示验收；套餐接口尚未完成有效套餐凭据的真实验收，不能将自动化模拟结果视为真实套餐验证。当前测试凭据的套餐查询返回业务错误，窗口、剩余比例与重置时间未取得，不补零，也不能据此断言账户未订阅。国际账户及 API 显式币种字段目前由自动化测试覆盖。
 
-只记录：低余额区间进入/恢复、账户调用可用性变化、显著余额增加。历史记忆带观测时间并明确不代表当前余额。当前上下文每轮强调应以新鲜资源观测为准。`summary` 模式的历史记忆不保存具体余额或阈值。
+国内 CNY 的区域推断依据 [官方 API 公告](https://www.minimax.cn/news/mini-pricemax-performance%E5%85%B3%E4%BA%8Eapi%E7%BC%96%E7%A8%8B%E5%A5%97%E9%A4%90%E5%92%8Cagent)，国际 USD 依据 [国际站条款](https://platform.minimax.io/protocol/terms-of-service)；官方区域地址见 [CLI 配置](https://github.com/MiniMax-AI/cli/blob/main/src/config/schema.ts)。币种推断不等于 API 明确返回或账单页核验。
 
-接口不属于 Mnemosyne 承诺稳定的公共 API，因此桥接单独隔离、限制兼容版本；未安装、停用、工具关闭、版本不支持或写入失败时，余额功能继续运行，可通过 `/resource` 查看状态。只在确认成功时推进持久化水位；失败按配置间隔重试。外部记忆提交和本地确认不是同一事务，崩溃窗口可能重复写入，文本中的事件编号可用于人工识别。一次合并超过 8 条时，只保留最新 8 条并确认本次批次。
+## 命令
 
-临时注入能阻止本插件的状态块进入原生历史，但无法保证模型复述的信息不会被其他插件总结。不要把精确余额暴露给不应获知的会话；已有记忆不会因关闭开关自动删除，需在 Mnemosyne 中管理。
+均为管理员权限，遵循 AstrBot 命令前缀。`/resource` 是 `/余额` 的英文别名；`/refresh` 是 `/刷新余额` 的英文别名。旧 `/resource_refresh` 继续兼容。所有别名使用原生 alias，共用处理、权限及限频：
 
-## 命令与数据
+- `/余额`（默认 `monitored`）：监控范围内的中文余额汇总，显示新鲜精确值、币种、观测时间及错误，不含模型提示词。
+- `/余额 current`：当前 Provider 及授权附加账户缓存；`/余额 monitored` 回到监控范围汇总。
+- `/余额 all`：识别全部已配置 Provider，显示监测账户及不支持/不可用的来源；只读取缓存，不因此启用持续采样；普通注入仍只按当前会话选择。
+- `/余额 <ID>`：指定 Provider 或显式账户别名。
+- `/刷新余额 [monitored|current|all|<ID>]`：默认刷新监控范围；手动刷新，所有触发方式共享每 endpoint/凭据至少60秒的间隔。
 
-- `/resource`：管理员查看缓存观测与记忆桥接状态，不联网。
-- `/resource_refresh`：管理员请求刷新；同一账户 60 秒内多次调用使用缓存。
+定时失败会独立退避，不阻断其他账户。两个命令同时要求管理员身份和 `allowed_sessions` 授权；管理员不能绕过会话白名单。管理员输出不受 `detail` 限制，因此群聊授权须考虑精确余额对全群可见。账户显示使用服务商名称或显式账户别名；同一服务商的多个账户使用当前发现范围的编号，长期记忆需稳定命名时建议设置 `accounts.id`。内部指纹不进入命令、AI 上下文或记忆正文；不支持的来源按服务商和原因归并，不展开模型清单。不会把多账户金额相加。
 
-命令遵循 AstrBot 的命令前缀和权限配置。两者都遵循所选信息粒度。
+Provider 对象和 Key 在采样前重新解析；新增 Provider 最迟约30秒被发现，正常请求会即时解析当前路由。Key 轮换、停用或删除会解绑旧采样账户，不用新旧余额生成虚假变化。不同凭据可能仍属于同一钱包，未确认独立性时也不会合计。多账户采样最多3路并发。
 
-状态保存在 AstrBot 独立插件数据目录的 `state.json`，更新插件代码不覆盖数据。文件包含采样金额、观测时间、阈值状态、有限事件、会话交付水位及不可逆凭据指纹，不保存 Key 或原始 HTTP 响应。Key 在 AstrBot 配置文件中仍是明文；`secret` 只遮罩管理界面。备份和诊断分享前检查配置及状态文件。
+管理员金额统一为 `¥47.00 (CNY)`、`$14.47 (USD)`，至少两位小数并保留 API 有效精度；未知币种明确提示。观测和额度窗口使用带 UTC 偏移的本地时间，例如 `2026-11-30 23:32:32 (UTC+8)`。时区不影响采样、事件和历史记忆；无效配置回退宿主时间并提示。
 
-损坏或不支持版本的状态文件会停止采集并保留原文件。备份后移走 `state.json` 再重载可重建基线，但会失去本地去重水位。HTTP 请求超时 10 秒，记忆调用超时 30 秒；卸载会取消任务并关闭 HTTP 客户端。
+## 状态、记忆与升级
 
-## 开发与发布
+每个账户资源独立保存观测、有效期、阈值、事件及交付水位。当前状态为临时用户内容，不改 System Prompt，并从 AstrBot 原生历史中排除。最多展示32个来源、每来源16种资源；历史变化是有时间的观测，不是当前余额。
+
+Mnemosyne 2.6.x 必须已启用记忆工具、Embedding 和向量库。成功发送消息后，只为当前 Provider 与授权附加账户异步写入重要变化；不写普通采样。每次最多合并8种资源，每资源最新8条事件，事件保留24小时/最多128条。Embedding 可能产生费用。成功写入后推进各资源水位；跨插件没有事务，崩溃窗口可能重复写入。Mnemosyne 缺失或失败时独立余额功能继续工作。
+
+升级保留所有 v0.1.0 根配置项。旧 `state.json` 不删除；显式 legacy DeepSeek 的 Key、币种与阈值语义一致时，原成功观测和 Mnemosyne 水位迁移到对应资源。凭据、单位或规则改变则重新建立基线。旧显式 Key 保留时，legacy 账户继续作为授权对话的兼容来源；同凭据自动去重。确认 Provider 凭据相同后可以清空旧 Key，匹配指纹仍可迁移观测、水位和记忆重试间隔；不会向其他服务商或不同 Key 迁移。
+
+新数据位于插件数据目录的 `resources/`、`queries/` 和 `memory-attempts.json`。损坏的旧数据须备份后处理，不会静默覆盖。
+
+配置 Key 的 `secret` 只遮罩界面，不加密 AstrBot 配置文件。状态保存不可逆账户指纹、观测及水位，不保存 Key、原始响应或聊天原文。HTTPS主机严格匹配，禁止用户信息、显式端口、查询参数及重定向；不对名称中含服务商关键字的任意域名发送凭据。其他插件仍可能记住模型复述的事实，白名单及粒度是实际隐私边界。
+
+## 开发与验证
 
 ```bash
 python -m pip install -r requirements.txt ruff==0.15.22
@@ -101,6 +127,10 @@ python -m ruff format --check .
 python scripts/build.py
 ```
 
-有 AstrBot 可导入时会额外运行真实宿主对象的兼容测试；未安装时这些测试明确跳过。测试不联网，不消耗真实 API 额度。[开发与调研说明](DEVELOPMENT.md) 说明证据、验收边界及新增服务商的方法。
+[部署与配置变更计划](DEPLOYMENT_PLAN_0.2.2.md) · [开发与调研](DEVELOPMENT.md) · [贡献](CONTRIBUTING.md) · [版本说明](RELEASE_NOTES_0.2.2.md)
 
-CI 在 Python 3.12/3.13 上检查核心测试、Ruff 与 ZIP；打包不会自动创建 Release。项目采用 [MIT 许可证](LICENSE)，源码仓库为 [VeroniCup/astrbot_plugin_resource_awareness](https://github.com/VeroniCup/astrbot_plugin_resource_awareness)。贡献方式见 [CONTRIBUTING.md](CONTRIBUTING.md)。真实环境验收仍待完成，当前不代表稳定发布。
+自动化测试使用模拟响应，不查询真实账户或写入真实向量库；宿主兼容测试与 Mnemosyne 源码探针仅在依赖可用时运行。另行完成的本地验收覆盖 DeepSeek、MiniMax 国内现金查询、QQ 命令、临时注入及历史排除；Mnemosyne 联动以受控模拟事件验证真实写入和检索，测试记忆已清理。准备安装包不等于创建 Release。
+
+0.2.2 起冻结功能开发，进入日常运行观察，仅修复实际发现的 Bug。
+
+灵感来自 SakuraChiyo0v0 的 [Balance Get](https://github.com/SakuraChiyo0v0/astrbot_plugin_balance_get)。其 README 与 LICENSE 的许可声明有冲突；本项目独立实现功能，不复制其源码，保留 MIT。

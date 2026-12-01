@@ -24,8 +24,10 @@ def build(destination=None):
             "README.md",
             "README_EN.md",
             "DEVELOPMENT.md",
+            "DEPLOYMENT_PLAN_0.2.2.md",
             "CHANGELOG.md",
             "CONTRIBUTING.md",
+            "RELEASE_NOTES_0.2.2.md",
         )
     ]
     paths += sorted((ROOT / "resource_state").glob("*.py"))

@@ -1,6 +1,8 @@
 # Contributing
 
-欢迎提交问题反馈和小范围 Pull Request。请保持插件聚焦真实资源观测，避免加入人格、情绪或通用环境框架。
+0.2.2 起冻结功能开发，仅接受实际运行发现的 Bug 反馈及对应的小范围修复。请保持插件聚焦真实资源观测，避免加入人格、情绪或通用环境框架。
+
+Feature development is frozen at 0.2.2; please limit changes to bugs observed in actual use.
 
 Report the AstrBot version, relevant plugin versions, reproduction steps and expected behavior. Remove API keys, account balances, session identifiers and private conversations from reports and logs.
 

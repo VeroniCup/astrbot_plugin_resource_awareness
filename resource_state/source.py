@@ -13,7 +13,7 @@ class QueryError(Exception):
 
 
 def amount(value) -> Decimal:
-    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+    if isinstance(value, bool) or not isinstance(value, (str, int, float, Decimal)):
         raise ValueError("invalid_amount")
     try:
         result = Decimal(str(value))

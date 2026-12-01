@@ -1,7 +1,7 @@
 name: astrbot_plugin_resource_awareness
 display_name: AI 资源感知
-desc: DeepSeek 余额感知、阈值变化与可选 Mnemosyne 历史事件联动
-version: 0.1.0
+desc: 多账户余额与套餐资源感知、阈值事件及可选 Mnemosyne 联动
+version: 0.2.2
 author: VeroniCup
 astrbot_version: ">=4.29.4,<5"
 repo: https://github.com/VeroniCup/astrbot_plugin_resource_awareness
